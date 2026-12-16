@@ -1,0 +1,18 @@
+{
+  "name": "@marvin-os/app-manyco",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MarvinOS app bundle for ManyCo — graded-returns network API (skill + connection recipe + data source declaration).",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/marvin-os/app-manyco"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "validate": "node scripts/validate.js",
+    "test": "node --test"
+  }
+}

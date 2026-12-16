@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 2,
+  "slug": "manyco",
+  "name": "ManyCo",
+  "description": "ManyCo Network API in Marvin — send graded returns to ManyCo, track items and their history, keep locations and brands in sync, see what to ship and mark it shipped, and read payouts and statements. Also a read-only data source: items, locations, brands, fulfillments, payouts and payout statements replicate into the warehouse.",
+  "version": "0.1.0",
+  "category": "INTEGRATION",
+  "kind": "integration",
+  "logoUrl": "https://www.google.com/s2/favicons?domain=manyco.ai&sz=64",
+  "isPublished": true,
+  "isActive": true,
+  "allowedAuthModes": [
+    "shared",
+    "per_user"
+  ],
+  "defaultAuthMode": "shared",
+  "dataSources": [
+    {
+      "source": "manyco",
+      "connectionProviderKey": "manyco"
+    }
+  ],
+  "ownerOrg": {
+    "slug": "manyco",
+    "name": "ManyCo",
+    "description": "ManyCo — seeded provider organization for the ManyCo App bundle.",
+    "logoUrl": "https://www.google.com/s2/favicons?domain=manyco.ai&sz=64",
+    "isPublic": true,
+    "isActive": true
+  },
+  "skills": [
+    {
+      "name": "manyco",
+      "enabledByDefault": false,
+      "tags": [
+        "integration",
+        "returns",
+        "resale",
+        "logistics",
+        "payouts"
+      ]
+    }
+  ],
+  "authenticationMethods": [
+    {
+      "type": "API_KEY",
+      "secretName": "manyco-api-key",
+      "description": "ManyCo partner API key (mk_live_… for the live account, mk_test_… for the sandbox), sent as Authorization: Bearer. Found in the ManyCo partner portal → Developers → API keys. Vaulted as a Connection and injected on the wire by mbx-proxy for the skill and used by the replication adapter for data sync; the agent never sees the raw value."
+    }
+  ]
+}

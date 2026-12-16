@@ -1,0 +1,24 @@
+name: validate
+
+on:
+  push:
+    branches: [development, staging, production]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [18, 20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Validate manifests + cross-file consistency
+        run: node scripts/validate.js
+      - name: Unit tests
+        run: node --test
+      - name: CLI smoke
+        run: node skills/manyco/manyco.js --help

@@ -1,0 +1,93 @@
+{
+  "name": "manyco",
+  "version": "0.1.0",
+  "description": "ManyCo Network API v1 for partners that send graded returns to ManyCo, ship what sells and get paid: health check, send graded items (create/update, up to 1,000 per call), list items by last change (cursor), one item with its history, withdraw items, list / upsert locations (hubs and 3PLs), list / upsert brands and their agreement, list fulfillments (requested | shipped | cancelled) and mark one shipped with carrier + tracking, list payouts and read a payout statement by brand and by item. Auth via the vaulted manyco-api-key sent as Authorization: Bearer, injected on the wire by mbx-proxy. Writes are confirm-first.",
+  "author": {
+    "type": "global",
+    "id": "marvinos",
+    "name": "MarvinOS"
+  },
+  "publishedAt": "2026-12-15T00:00:00Z",
+  "requires": {
+    "apis": [
+      "api.manyco.ai"
+    ],
+    "bins": [
+      "node"
+    ]
+  },
+  "install": [],
+  "setup": {
+    "secrets": [
+      {
+        "name": "manyco-api-key",
+        "description": "ManyCo partner API key from the ManyCo portal → Developers → API keys (mk_live_… for the live account, mk_test_… for the sandbox account only). Injected by mbx-proxy as `Authorization: Bearer <key>` on outbound HTTPS to api.manyco.ai; the CLI sends Authorization: Bearer proxy-internal and never sees the raw value. One key covers the whole partner account, so it is normally connected once and shared with the organization.",
+        "required": true,
+        "openclawDummyValue": "proxy-internal"
+      }
+    ],
+    "oauth": []
+  },
+  "routes": [
+    {
+      "group": "ManyCo Network API v1",
+      "description": "ManyCo Network API v1 — JSON over HTTPS for partners that send graded returns to ManyCo, ship what sells and get paid. baseUrl is host-only so the proxy route matches at CONNECT time; every path carries /v1. Auth: Bearer API key injected by mbx-proxy. Errors are {error:{code,message,request_id}}; 429 (100 calls per 10 s per key) and 5xx are always safe to retry; every write is idempotent on the partner's own ids. Money is integer cents; times are ISO-8601 UTC. manyco.js commands: `health`, `items list|get|send|withdraw`, `locations list|put`, `brands list|put`, `fulfillments list|shipped`, `payouts list|get`.",
+      "baseUrl": "https://api.manyco.ai",
+      "auth": {
+        "type": "apiKey",
+        "description": "Bearer API key. Vaulted as manyco-api-key (connection field apiKey); mbx-proxy injects Authorization: Bearer <key> on outbound HTTPS to api.manyco.ai. The CLI sends Authorization: Bearer proxy-internal on every call. 401 unauthorized = key wrong or regenerated; 403 forbidden = key lacks a scope (items:write, fulfillment).",
+        "secretName": "manyco-api-key",
+        "connectionField": "apiKey",
+        "headerName": "Authorization",
+        "template": "Bearer {{secret}}",
+        "resolveOrder": [
+          "user",
+          "organization",
+          "global"
+        ]
+      },
+      "endpoints": [
+        { "method": "GET", "path": "/v1/health", "description": "Is the API up: {ok, service, version}. Unauthenticated; useful to tell a ManyCo outage from a key problem." },
+        { "method": "POST", "path": "/v1/items", "description": "WRITE: send graded items — create or update up to 1,000 per call, keyed by your external_id (resending updates; never duplicates; updates stop once the item is reserved or sold). Body {items:[ItemInput]} with external_id, brand{external_id,name}, node (location code), optional location{name,operator,address}, style_id, sku, upc, title, description, category, size, color, msrp_cents, weight_grams, grade A|B|C, condition_notes, photos[] (≥1 https URL), shelf, graded_at. Returns {counts:{created,updated,unchanged,errors}, results[]} — one result per item in order, with per-item error / warnings (location_needs_address, location_not_saved). Needs the items:write scope. Confirm with the user first." },
+        { "method": "GET", "path": "/v1/items", "description": "Your items in the order they last changed. Query: cursor (next_cursor from the last page — keep it to pick up only what changed since), limit 1-500 (default 100). Returns {items[], next_cursor, has_more}. Item: id (ManyCo uuid), external_id, status (brand_window|available|reserved|sold|shipped|delivered|returned|not_for_sale|withdrawn), grade, title, style_id, sku, upc, brand{external_id,name}, node, msrp_cents, brand_window_ends_at, graded_at, updated_at." },
+        { "method": "GET", "path": "/v1/items/{id}", "description": "One item and its history: {item, history[{kind received|sold|shipped|refunded…, data, at}]}. {id} is ManyCo's uuid or your external_id. 404 not_found when unknown." },
+        { "method": "POST", "path": "/v1/items/withdraw", "description": "WRITE: take items back (for example the brand sold it itself). Body {external_ids:[…≤1000], reason?}. Returns {results[{external_id, status withdrawn|error, error}]}. Idempotent. Confirm with the user first." },
+        { "method": "GET", "path": "/v1/locations", "description": "Your locations (hubs and 3PLs): {locations[{code, name, operator, address{line1,city,region,postal_code,country}}]}." },
+        { "method": "PUT", "path": "/v1/locations/{code}", "description": "WRITE: create or update a location by your code (^[a-z0-9][a-z0-9-]{1,59}$; 409 code_taken if another account owns it — prefix your name). Body {name, operator?, address{line1?,city,region,postal_code,country=US}}. 201 {status:created, location} or 200 {status:updated, location}; changing the address updates every unit there. Confirm with the user first." },
+        { "method": "GET", "path": "/v1/brands", "description": "Your brands and what each lets ManyCo do: {brands[{external_id, name, public_listing}]}." },
+        { "method": "PUT", "path": "/v1/brands/{external_id}", "description": "WRITE: record a brand and its agreement. Body {name (required the first time), public_listing:boolean}. Every brand is sold discreetly: public_listing true is refused for now (409 discreet_only). Returns the Brand. Confirm with the user first." },
+        { "method": "GET", "path": "/v1/fulfillments", "description": "What to ship, oldest first. Query: status requested|shipped|cancelled (default requested), limit 1-500 (default 100). Returns {fulfillments[{id, status, order_ref, node, box{ref,items}, item{id,external_id,sku,title,shelf,weight_grams}, ship_to (only while waiting to ship), carrier, tracking, requested_at, shipped_at}]}. Items sharing box.ref go in one package. Needs the fulfillment scope." },
+        { "method": "POST", "path": "/v1/fulfillments/{id}/shipped", "description": "WRITE: mark a fulfillment shipped (safe to send twice). Body {carrier, tracking, label_cents? 0-10000 — once per package when shipping from your own location; repaid with pick & pack}. Returns {fulfillment_id, status:shipped, already}. Shipping makes the sale payable in the next morning's payout. 404 unknown id, 409 when cancelled. Confirm with the user first." },
+        { "method": "GET", "path": "/v1/payouts", "description": "Your payouts: {payouts[{id, date, shipped_through, amount_cents, status pending|held|sent|failed|carried, stripe_transfer}]}." },
+        { "method": "GET", "path": "/v1/payouts/{id}", "description": "One payout's statement by brand and by item: Payout fields plus brands[{external_id,name,items,brand_share_cents,refunds_cents,pay_brand_cents}], your_fees{fee_cents,refunds_cents,net_cents}, your_shipping{pick_pack_cents,labels_cents}, lines[] per item. The lines add up to amount_cents; use brands[].pay_brand_cents to pay each brand." }
+      ]
+    }
+  ],
+  "requiredConnections": [
+    {
+      "requirementSlug": "api-key",
+      "displayName": "ManyCo API Key",
+      "description": "ManyCo partner API key (portal → Developers → API keys; mk_live_… or mk_test_…) plus a label for the account. Injected by mbx-proxy as `Authorization: Bearer <key>` on outbound HTTPS to api.manyco.ai; the agent never sees the raw value. One key covers the whole partner account.",
+      "connectionAuthenticationType": "api_key",
+      "providerKey": "manyco",
+      "fieldShape": {
+        "fields": [
+          {
+            "name": "label",
+            "label": "Connection label",
+            "required": true,
+            "sensitive": false
+          },
+          {
+            "name": "apiKey",
+            "label": "API Key",
+            "required": true,
+            "sensitive": true,
+            "secretName": "manyco-api-key"
+          }
+        ]
+      },
+      "required": true
+    }
+  ]
+}

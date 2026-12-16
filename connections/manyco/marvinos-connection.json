@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "handEdited": true,
+  "providerKey": "manyco",
+  "displayName": "ManyCo",
+  "docsUrl": "https://api.manyco.ai/docs",
+  "methods": [
+    {
+      "id": "api-key",
+      "authType": "api_key",
+      "audience": "member",
+      "label": "ManyCo API key",
+      "steps": [
+        "Sign in to the ManyCo partner portal (https://manyco.ai/partners) with an account that can manage developer settings",
+        "Open Developers → API keys and create (or copy) a key. Live keys start with mk_live_ and act on your real account; test keys start with mk_test_ and reach your sandbox account only — pick the one Marvin should use",
+        "Copy the key (ManyCo shows it once; regenerating it invalidates the old one)",
+        "Open the ManyCo App page in MarvinOS and click Connect. Enter a label (e.g. Live or Sandbox), paste the API key and Save — MarvinOS vaults the value and Marvin uses it through the proxy without ever seeing it",
+        "Optionally connect a second time with a test key labelled Sandbox if you want Marvin to rehearse sends against the sandbox"
+      ],
+      "fields": [
+        {
+          "name": "label",
+          "label": "Connection label",
+          "sensitive": false,
+          "required": true,
+          "where": "Your choice — name it after the account this key belongs to (e.g. Live, Sandbox).",
+          "format": "^[A-Za-z0-9][A-Za-z0-9 ._-]{0,63}$",
+          "helper": "Live and test keys hit different ManyCo accounts. The label is how Marvin and the Data page tell connections apart.",
+          "placeholder": "Live"
+        },
+        {
+          "name": "apiKey",
+          "label": "API Key",
+          "sensitive": true,
+          "required": true,
+          "where": "ManyCo partner portal → Developers → API keys.",
+          "format": "^mk_(live|test)_[A-Za-z0-9._-]{8,}$",
+          "helper": "Marvin sends this as Authorization: Bearer on every call to api.manyco.ai/v1. mk_live_ keys act on your live account; mk_test_ keys reach the sandbox only. A 401 unauthorized means the key is wrong or was regenerated; 403 forbidden means it lacks a scope (items:write, fulfillment).",
+          "placeholder": "mk_live_…"
+        }
+      ],
+      "reconnect": "api_key",
+      "test": {
+        "method": "GET",
+        "path": "/v1/locations",
+        "baseUrl": "https://api.manyco.ai"
+      }
+    }
+  ],
+  "sharing": {
+    "default": "organization",
+    "allowed": [
+      "organization",
+      "user"
+    ]
+  },
+  "agentGuidance": "Connecting ManyCo means saving a partner API key on the ManyCo App page in MarvinOS (or through a vault link Marvin sends). Tell the user exactly where it lives: ManyCo partner portal → Developers → API keys. Never ask them to paste the key into chat. The key itself encodes the environment — mk_live_ acts on the real account, mk_test_ on the sandbox — so there is no separate environment setting; ask which one they want Marvin to use and label the connection accordingly. One key covers the whole partner account, so it is normally shared with the organization — check whether a teammate already connected it before asking for a new one. Errors come back as {error:{code,message,request_id}}: 401 unauthorized means the key is wrong or was regenerated (fix is Update key on the same App page), 403 forbidden means the key lacks a scope such as items:write or fulfillment (ManyCo grants scopes per key). 429 rate_limited (100 calls per 10 seconds per key) and 5xx are safe to retry with backoff — every write is idempotent on the partner's own ids. Quote request_id to ManyCo support (hi@manyco.ai) when something is wrong on their side."
+}
