@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "source": "manyco",
+  "connectionProviderKey": "manyco",
+  "baseUrl": "https://api.manyco.ai/v1",
+  "auth": {
+    "scheme": "bearer",
+    "token": "fields.apiKey"
+  },
+  "defaults": {
+    "pagination": {
+      "style": "link"
+    }
+  },
+  "limits": {
+    "maxInFlight": 2,
+    "requestsPerSecond": 8
+  },
+  "resources": [
+    {
+      "name": "items",
+      "path": "/items",
+      "primaryKey": "id",
+      "recordsAt": "/items",
+      "pagination": {
+        "style": "cursor",
+        "cursorParam": "cursor",
+        "cursorAt": "/next_cursor",
+        "sizeParam": "limit",
+        "size": 500,
+        "end": {
+          "hasMoreAt": "/has_more"
+        }
+      }
+    },
+    {
+      "name": "locations",
+      "path": "/locations",
+      "primaryKey": "code",
+      "recordsAt": "/locations"
+    },
+    {
+      "name": "brands",
+      "path": "/brands",
+      "primaryKey": "external_id",
+      "recordsAt": "/brands"
+    },
+    {
+      "name": "fulfillments_requested",
+      "path": "/fulfillments",
+      "primaryKey": "id",
+      "recordsAt": "/fulfillments",
+      "query": {
+        "status": "requested"
+      },
+      "pagination": {
+        "style": "link",
+        "sizeParam": "limit",
+        "size": 500
+      }
+    },
+    {
+      "name": "fulfillments_shipped",
+      "path": "/fulfillments",
+      "primaryKey": "id",
+      "recordsAt": "/fulfillments",
+      "query": {
+        "status": "shipped"
+      },
+      "pagination": {
+        "style": "link",
+        "sizeParam": "limit",
+        "size": 500
+      }
+    },
+    {
+      "name": "fulfillments_cancelled",
+      "path": "/fulfillments",
+      "primaryKey": "id",
+      "recordsAt": "/fulfillments",
+      "query": {
+        "status": "cancelled"
+      },
+      "pagination": {
+        "style": "link",
+        "sizeParam": "limit",
+        "size": 500
+      }
+    },
+    {
+      "name": "payouts",
+      "path": "/payouts",
+      "primaryKey": "id",
+      "recordsAt": "/payouts"
+    },
+    {
+      "name": "payout_statement_lines",
+      "path": "/payouts/{parent.id}",
+      "primaryKey": "item_id",
+      "recordsAt": "/lines",
+      "parent": {
+        "resource": "payouts",
+        "field": "id"
+      }
+    }
+  ]
+}

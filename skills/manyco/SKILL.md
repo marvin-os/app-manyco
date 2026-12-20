@@ -169,18 +169,18 @@ asking:
 ## Data source
 
 The ManyCo app is also a **read-only data source**. When an org admin turns
-on sync for a ManyCo connection, the replication adapter (platform repo
-`services/data-ingestion/src/data_ingestion/native/manyco.py`) copies the
-account into the warehouse dataset `t_<org>_manyco`:
+on sync for a ManyCo connection, the platform's declared-source engine reads
+`sources/manyco/marvinos-source.json` (this repo) and copies the account into
+the warehouse dataset `t_<org>_manyco` on every scheduled run:
 
 | Table | Source | Publication |
 |---|---|---|
-| `items` | `GET /v1/items` (cursor, limit 500) | **cursor-merged** by `id` — the adapter keeps `next_cursor` between runs so each run pulls only what changed |
-| `locations` | `GET /v1/locations` | snapshot |
-| `brands` | `GET /v1/brands` | snapshot |
-| `fulfillments` | `GET /v1/fulfillments?status=requested|shipped|cancelled` | snapshot of **all three statuses** merged by `id` |
-| `payouts` | `GET /v1/payouts` | snapshot |
-| `payout_statements` | `GET /v1/payouts/{id}` per payout | statement header + `brands[]` + `lines[]` (one row per line) |
+| `items` | `GET /v1/items` (cursor walk, limit 500, until `has_more` is false) | snapshot by `id` — the whole catalog, every run |
+| `locations` | `GET /v1/locations` | snapshot by `code` |
+| `brands` | `GET /v1/brands` | snapshot by `external_id` |
+| `fulfillments_requested` / `fulfillments_shipped` / `fulfillments_cancelled` | `GET /v1/fulfillments?status=…&limit=500` | one snapshot table per status (at most 500 rows each, oldest first) |
+| `payouts` | `GET /v1/payouts` | snapshot by `id` |
+| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout → `lines[]` | snapshot by `item_id` (one row per statement line; the statement header totals are not landed) |
 
 Prefer the warehouse tables for history, joins and "last 90 days" questions;
 use this CLI for *now* (what is waiting to ship this minute) and for writes.
