@@ -17,7 +17,8 @@
   "dataSources": [
     {
       "source": "manyco",
-      "connectionProviderKey": "manyco"
+      "connectionProviderKey": "manyco",
+      "engine": "declared"
     }
   ],
   "ownerOrg": {
