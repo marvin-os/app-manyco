@@ -178,11 +178,14 @@ the warehouse dataset `t_<org>_manyco` on every scheduled run:
 | `items` | `GET /v1/items` (cursor walk, limit 500, until `has_more` is false) | snapshot by `id` — the whole catalog, every run |
 | `locations` | `GET /v1/locations` | snapshot by `code` |
 | `brands` | `GET /v1/brands` | snapshot by `external_id` |
-| `fulfillments_requested` / `fulfillments_shipped` / `fulfillments_cancelled` | `GET /v1/fulfillments?status=…&limit=500` | one snapshot table per status (at most 500 rows each, oldest first) |
-| `payouts` | `GET /v1/payouts` | snapshot by `id` |
-| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout → `lines[]` | snapshot by `item_id` (one row per statement line; the statement header totals are not landed) |
+| `fulfillments` | `GET /v1/fulfillments` (cursor walk, limit 500, until `has_more` is false; every status, oldest first) | snapshot by `id`; `status` is a column on each row |
+| `payouts` | `GET /v1/payouts` (each payout carries its statement totals: `brands[]`, `your_fees`, `your_shipping`) | snapshot by `id` |
+| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout → `lines[]`, each stamped with its `payout_id` | snapshot by (`payout_id`, `item_id`) — one row per statement line; join to `payouts` on `payout_id` |
 
-Prefer the warehouse tables for history, joins and "last 90 days" questions;
+Tables are `<orgslug>_manyco_<resource>`; each row is `source_key`,
+`source_record` (the API record as a JSON string — read it with `JSON_VALUE`
+/ `JSON_QUERY_ARRAY`), `connection_id`, `extracted_at`, `published_at`,
+`publication_id`. Prefer the warehouse tables for history, joins and "last 90 days" questions;
 use this CLI for *now* (what is waiting to ship this minute) and for writes.
 Test-key (`mk_test_`) connections sync the sandbox account — label them so
 nobody reads sandbox numbers as real.

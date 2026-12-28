@@ -46,45 +46,19 @@
       "recordsAt": "/brands"
     },
     {
-      "name": "fulfillments_requested",
+      "name": "fulfillments",
       "path": "/fulfillments",
       "primaryKey": "id",
       "recordsAt": "/fulfillments",
-      "query": {
-        "status": "requested"
-      },
       "pagination": {
-        "style": "link",
+        "style": "cursor",
+        "cursorParam": "cursor",
+        "cursorAt": "/next_cursor",
         "sizeParam": "limit",
-        "size": 500
-      }
-    },
-    {
-      "name": "fulfillments_shipped",
-      "path": "/fulfillments",
-      "primaryKey": "id",
-      "recordsAt": "/fulfillments",
-      "query": {
-        "status": "shipped"
-      },
-      "pagination": {
-        "style": "link",
-        "sizeParam": "limit",
-        "size": 500
-      }
-    },
-    {
-      "name": "fulfillments_cancelled",
-      "path": "/fulfillments",
-      "primaryKey": "id",
-      "recordsAt": "/fulfillments",
-      "query": {
-        "status": "cancelled"
-      },
-      "pagination": {
-        "style": "link",
-        "sizeParam": "limit",
-        "size": 500
+        "size": 500,
+        "end": {
+          "hasMoreAt": "/has_more"
+        }
       }
     },
     {
@@ -96,12 +70,16 @@
     {
       "name": "payout_statement_lines",
       "path": "/payouts/{parent.id}",
-      "primaryKey": "item_id",
+      "primaryKey": [
+        "payout_id",
+        "item_id"
+      ],
       "recordsAt": "/lines",
       "parent": {
         "resource": "payouts",
         "field": "id"
-      }
+      },
+      "parentKey": "payout_id"
     }
   ]
 }

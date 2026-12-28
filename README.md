@@ -20,8 +20,9 @@ fulfillments, payouts, payout statement lines → `t_<org>_manyco`).
 - **Fulfillments:** what to ship (`requested`, oldest first, with shelf, box
   grouping and ship-to while waiting), `shipped` / `cancelled` history; mark
   one shipped with carrier + tracking (+ optional label cost).
-- **Payouts:** list payouts; one payout's statement by brand
-  (`pay_brand_cents`) and by item line, with your fees and shipping.
+- **Payouts:** list payouts (each carries its statement totals: `brands[]`
+  with `pay_brand_cents`, `your_fees`, `your_shipping`); one payout's full
+  statement with its per-item `lines[]`.
 - **Writes (gated behind `--allow-write`, `--dry-run` to preview):**
   `items send`, `items withdraw`, `locations put`, `brands put`,
   `fulfillments shipped`. Every write is idempotent on your own ids.
@@ -54,7 +55,7 @@ and template `Bearer {{secret}}`. All 14 API endpoints are routed:
 | `GET /v1/items`, `GET /v1/items/{id}` | `POST /v1/items/withdraw` |
 | `GET /v1/locations` | `PUT /v1/locations/{code}` |
 | `GET /v1/brands` | `PUT /v1/brands/{external_id}` |
-| `GET /v1/fulfillments` (requested \| shipped \| cancelled) | `POST /v1/fulfillments/{id}/shipped` |
+| `GET /v1/fulfillments` (requested \| shipped \| cancelled; `cursor` / `next_cursor` / `has_more`) | `POST /v1/fulfillments/{id}/shipped` |
 | `GET /v1/payouts`, `GET /v1/payouts/{id}` | |
 
 CLI: `health` · `items list|get|send|withdraw` · `locations list|put` ·
@@ -76,19 +77,61 @@ snapshot per run:
 | `items` | `GET /v1/items?limit=500` walked by `cursor` / `next_cursor` until `has_more` is false | snapshot by `id` (the whole catalog every run) |
 | `locations` | `GET /v1/locations` | snapshot by `code` |
 | `brands` | `GET /v1/brands` | snapshot by `external_id` |
-| `fulfillments_requested` / `fulfillments_shipped` / `fulfillments_cancelled` | `GET /v1/fulfillments?status=…&limit=500` (one table per status) | snapshot by `id` — each status answers at most 500 rows, oldest first |
-| `payouts` | `GET /v1/payouts` | snapshot by `id` |
-| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout, `lines[]` | snapshot by `item_id` (one row per statement line) |
+| `fulfillments` | `GET /v1/fulfillments?limit=500` walked by `cursor` / `next_cursor` until `has_more` is false (every status, oldest first — ManyCo API 2026-12-28) | snapshot by `id`; `status` (`requested` \| `shipped` \| `cancelled`) is a column on each row |
+| `payouts` | `GET /v1/payouts` — since 2026-12-28 every payout carries its statement totals (`brands[]`, `your_fees`, `your_shipping`) | snapshot by `id` |
+| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout, `lines[]`; the engine stamps each line with its parent's id as `payout_id` (`parentKey`) | snapshot by (`payout_id`, `item_id`) — one row per statement line |
 
 Not synced: `health`, `GET /v1/items/{id}` (per-item history; the current
-state of every item is in `items`), the statement header of
-`GET /v1/payouts/{id}` (`brands[]` totals, `your_fees`, `your_shipping` —
-the declared engine lands record arrays only; the totals are on `payouts`),
-and every write. The engine paces itself at 8 requests/s (ManyCo allows
-100 per 10 s per key), retries 429/5xx with backoff, and a `403` on
-`/fulfillments` (key without the fulfillment scope) marks those tables
-unavailable without failing the rest of the run. A `mk_test_` connection
-syncs the sandbox account — label it so sandbox numbers are not read as live.
+state of every item is in `items`) and every write. The engine paces itself
+at 8 requests/s (ManyCo allows 100 per 10 s per key), retries 429/5xx with
+backoff, and a `403` on `/fulfillments` (key without the fulfillment scope)
+marks that table unavailable without failing the rest of the run. A
+`mk_test_` connection syncs the sandbox account — label it so sandbox numbers
+are not read as live.
+
+### Warehouse contract
+
+- **Dataset:** `t_<org_uuid_with_underscores>_manyco` (the org's UUID with
+  `-` replaced by `_`).
+- **Tables:** `<orgslug>_manyco_<resource>` for `items`, `locations`,
+  `brands`, `fulfillments`, `payouts`, `payout_statement_lines`.
+- **Row shape (every table):** `source_key` (the resource's primary key —
+  for `payout_statement_lines` the composite `payout_id` + `item_id`),
+  `source_record` (the API record as a JSON string, exactly as ManyCo
+  returned it — plus `payout_id` on statement lines), `connection_id`,
+  `extracted_at`, `published_at`, `publication_id`.
+- **Reading fields:** pull scalars out of the JSON with `JSON_VALUE`, arrays
+  with `JSON_QUERY_ARRAY` + `UNNEST`. Payout totals:
+
+  ```sql
+  SELECT
+    JSON_VALUE(source_record, '$.id')                        AS payout_id,
+    JSON_VALUE(source_record, '$.date')                      AS payout_date,
+    CAST(JSON_VALUE(source_record, '$.amount_cents') AS INT64)          AS amount_cents,
+    CAST(JSON_VALUE(source_record, '$.your_fees.net_cents') AS INT64)   AS your_fees_net_cents,
+    CAST(JSON_VALUE(source_record, '$.your_shipping.labels_cents') AS INT64) AS labels_cents
+  FROM `t_<org>_manyco.<orgslug>_manyco_payouts`;
+
+  -- one row per brand per payout
+  SELECT
+    JSON_VALUE(p.source_record, '$.id')          AS payout_id,
+    JSON_VALUE(b, '$.external_id')               AS brand_external_id,
+    CAST(JSON_VALUE(b, '$.pay_brand_cents') AS INT64) AS pay_brand_cents
+  FROM `t_<org>_manyco.<orgslug>_manyco_payouts` p,
+       UNNEST(JSON_QUERY_ARRAY(p.source_record, '$.brands')) AS b;
+  ```
+
+- **Statement lines join to payouts on `payout_id`:**
+
+  ```sql
+  SELECT
+    JSON_VALUE(p.source_record, '$.date')     AS payout_date,
+    JSON_VALUE(l.source_record, '$.item_id')  AS item_id,
+    l.source_record                           AS line
+  FROM `t_<org>_manyco.<orgslug>_manyco_payout_statement_lines` l
+  JOIN `t_<org>_manyco.<orgslug>_manyco_payouts` p
+    ON JSON_VALUE(p.source_record, '$.id') = JSON_VALUE(l.source_record, '$.payout_id');
+  ```
 
 `node scripts/validate.js` checks the declaration against the same rules as
 the platform validator (`source-declaration-schema.js` in `marvin-os/marvin`);

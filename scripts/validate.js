@@ -22,7 +22,8 @@
  *   - app.dataSources[] (engine "declared") ↔ sources/<source>/marvinos-source.json
  *     (source-declaration-schema.js invariants: identity = app slug, https
  *     baseUrl, auth references resolve to recipe fields, closed resource
- *     vocabulary, one-level parent fan-out using {parent.<field>});
+ *     vocabulary, one-level parent fan-out using {parent.<field>}, parent-keyed
+ *     children: `parentKey` + a composite primaryKey that includes it);
  *   - SKILL.md frontmatter `name` matches the skill directory;
  *   - `node skills/<skill>/<cli>.js --help` exits 0.
  *
@@ -340,7 +341,13 @@ const RESOURCE_NAME_RE = /^[a-z][a-z0-9_]{0,62}$/;
 const POINTER_RE = /^(\/[^/]*)*$/;
 const AUTH_SHAPES = { basic: ["username", "password"], bearer: ["token"], header: ["name", "value"], query: ["name", "value"] };
 const PAGINATION_REQUIRED = { page: ["pageParam", "sizeParam", "size"], offset: ["offsetParam", "limitParam", "size"], cursor: ["cursorParam", "cursorAt"], link: [] };
-const RESOURCE_KEYS = new Set(["name", "path", "primaryKey", "query", "recordsAt", "pagination", "incremental", "parent"]);
+const RESOURCE_KEYS = new Set(["name", "path", "primaryKey", "method", "body", "query", "recordsAt", "pagination", "incremental", "parent", "parentKey", "shape"]);
+const METHODS = ["GET", "POST"];
+const SHAPES = ["array", "object"];
+// A composite primaryKey (fan-out child whose rows have no id of their own) lists 2–8 distinct field names.
+const MIN_KEY_FIELDS = 2;
+const MAX_KEY_FIELDS = 8;
+const isFieldName = (v) => typeof v === "string" && v.length > 0;
 
 function recipeFields(rc) {
   const out = new Map();
@@ -363,7 +370,7 @@ for (const ds of dataSources) {
   if (!declared) continue;
   const d = readJson(rel);
   if (!d) continue;
-  const allowedTop = new Set(["version", "source", "connectionProviderKey", "baseUrl", "auth", "defaults", "limits", "resources"]);
+  const allowedTop = new Set(["version", "source", "connectionProviderKey", "hosts", "baseUrl", "auth", "responseStatus", "defaults", "limits", "resources"]);
   for (const k of Object.keys(d)) if (!allowedTop.has(k)) err(`${rel}: unknown top-level key "${k}"`);
   if (d.version !== 1) err(`${rel}: version must be 1`);
   if (d.source !== app.slug) err(`${rel}: source "${d.source}" must equal the app slug "${app.slug}"`);
@@ -405,10 +412,37 @@ for (const ds of dataSources) {
     if (typeof r.name !== "string" || !RESOURCE_NAME_RE.test(r.name)) err(`${rl}: name must match ${RESOURCE_NAME_RE}`);
     else if (seen.has(r.name)) err(`${rl}: duplicate resource name`);
     seen.add(r.name);
-    if (typeof r.primaryKey !== "string" || !r.primaryKey) err(`${rl}: primaryKey required`);
+    const hasParent = r.parent !== undefined;
+    const compositeKey = Array.isArray(r.primaryKey);
+    if (compositeKey) {
+      if (!hasParent) err(`${rl}: a composite primaryKey is only allowed on a resource with a parent`);
+      const pk = r.primaryKey;
+      if (pk.length < MIN_KEY_FIELDS || pk.length > MAX_KEY_FIELDS || !pk.every(isFieldName) || new Set(pk).size !== pk.length) {
+        err(`${rl}: a composite primaryKey lists ${MIN_KEY_FIELDS} to ${MAX_KEY_FIELDS} distinct top-level field names`);
+      }
+    } else if (!isFieldName(r.primaryKey)) err(`${rl}: primaryKey required`);
+    const shape = r.shape === undefined ? "array" : r.shape;
+    if (!SHAPES.includes(shape)) err(`${rl}: shape must be one of ${SHAPES.join(", ")}`);
+    if (r.parentKey !== undefined) {
+      if (!isFieldName(r.parentKey)) err(`${rl}: parentKey must be a top-level field name`);
+      if (!hasParent) err(`${rl}: parentKey is only allowed on a resource with a parent`);
+      if (compositeKey && isFieldName(r.parentKey) && !r.primaryKey.includes(r.parentKey)) err(`${rl}: a composite primaryKey must include the parentKey "${r.parentKey}"`);
+    }
+    if (shape === "object") {
+      if (r.parentKey === undefined) err(`${rl}: shape "object" needs a parentKey`);
+      else if (r.primaryKey !== r.parentKey) err(`${rl}: primaryKey must equal the parentKey "${r.parentKey}" when shape is "object"`);
+      if (r.pagination !== undefined) err(`${rl}: pagination is not allowed when shape is "object"`);
+    }
+    if (r.method !== undefined && !METHODS.includes(r.method)) err(`${rl}: method must be one of ${METHODS.join(", ")}`);
+    const effectiveMethod = r.method || (d.defaults && METHODS.includes(d.defaults.method) ? d.defaults.method : "GET");
+    if (r.body !== undefined) {
+      if (effectiveMethod !== "POST") err(`${rl}: body is only allowed with method "POST"`);
+      if (!r.body || typeof r.body !== "object" || Array.isArray(r.body)) err(`${rl}: body must be a JSON object`);
+    }
     if (r.recordsAt !== undefined && (typeof r.recordsAt !== "string" || !POINTER_RE.test(r.recordsAt))) err(`${rl}: recordsAt must be a JSON pointer`);
     const pagination = r.pagination && defaultsPagination && r.pagination.style === defaultsPagination.style ? { ...defaultsPagination, ...r.pagination } : r.pagination || defaultsPagination;
-    if (!pagination || !PAGINATION_REQUIRED[pagination.style]) err(`${rl}: needs a pagination style (here or in defaults)`);
+    if (shape === "object") { /* one record per parent, read in one request */ }
+    else if (!pagination || !PAGINATION_REQUIRED[pagination.style]) err(`${rl}: needs a pagination style (here or in defaults)`);
     else for (const k of PAGINATION_REQUIRED[pagination.style]) if (pagination[k] === undefined) err(`${rl}: pagination.${k} required for style "${pagination.style}"`);
     let parentField = null;
     if (r.parent !== undefined) {

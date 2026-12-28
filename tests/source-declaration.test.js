@@ -62,35 +62,55 @@ test("locations, brands, payouts: unpaginated full reads keyed as the API keys t
   }
 });
 
-test("fulfillments: one resource per status, each a single limit=500 read", () => {
+test("fulfillments: one cursor-paged resource over every status (ManyCo API 2026-12-28), status is a column", () => {
+  const r = byName.fulfillments;
+  assert.ok(r, "fulfillments declared");
+  assert.deepEqual(r, {
+    name: "fulfillments",
+    path: "/fulfillments",
+    primaryKey: "id",
+    recordsAt: "/fulfillments",
+    pagination: {
+      style: "cursor",
+      cursorParam: "cursor",
+      cursorAt: "/next_cursor",
+      sizeParam: "limit",
+      size: 500,
+      end: { hasMoreAt: "/has_more" },
+    },
+  });
+  assert.equal(r.query, undefined, "no status filter: every status lands in one table");
   for (const status of ["requested", "shipped", "cancelled"]) {
-    const r = byName[`fulfillments_${status}`];
-    assert.ok(r, `fulfillments_${status} declared`);
-    assert.equal(r.path, "/fulfillments");
-    assert.equal(r.primaryKey, "id");
-    assert.equal(r.recordsAt, "/fulfillments");
-    assert.deepEqual(r.query, { status });
-    assert.deepEqual(r.pagination, { style: "link", sizeParam: "limit", size: 500 });
+    assert.equal(byName[`fulfillments_${status}`], undefined, `no per-status fulfillments_${status} table`);
   }
-  assert.equal(byName.fulfillments, undefined, "no merged fulfillments table");
 });
 
-test("payout_statement_lines: fans out GET /payouts/{id} per payout and lands the statement lines", () => {
+test("payout_statement_lines: fans out GET /payouts/{id} per payout; each line carries its payout_id (parent-keyed child)", () => {
   assert.deepEqual(byName.payout_statement_lines, {
     name: "payout_statement_lines",
     path: "/payouts/{parent.id}",
-    primaryKey: "item_id",
+    primaryKey: ["payout_id", "item_id"],
     recordsAt: "/lines",
     parent: { resource: "payouts", field: "id" },
+    parentKey: "payout_id",
   });
+  const r = byName.payout_statement_lines;
+  assert.ok(r.primaryKey.includes(r.parentKey), "composite key includes the parentKey so lines join to payouts on payout_id");
+  assert.equal(r.shape, undefined, "lines[] is a record array, not one object per parent");
+});
+
+test("payouts: the statement totals (brands, your_fees, your_shipping) ride along on every payout record — nothing extra to declare", () => {
+  const r = byName.payouts;
+  assert.equal(r.recordsAt, "/payouts");
+  assert.equal(r.primaryKey, "id");
+  assert.equal(r.parent, undefined);
+  assert.equal(r.parentKey, undefined);
 });
 
 test("nothing else is declared: no writes, no per-item history, no incremental filters", () => {
   assert.deepEqual(Object.keys(byName).sort(), [
     "brands",
-    "fulfillments_cancelled",
-    "fulfillments_requested",
-    "fulfillments_shipped",
+    "fulfillments",
     "items",
     "locations",
     "payout_statement_lines",
