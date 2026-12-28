@@ -6,8 +6,8 @@ the `manyco` skill (a dependency-free Node CLI,
 `skills/manyco/manyco.js`, over every endpoint of the
 [ManyCo Network API v1](https://api.manyco.ai/docs); reads fully documented,
 writes confirm-first) and the `manyco` **read-only data source** declaration
-(items, locations, brands, fulfillments, payouts, payout statements →
-`t_<org>_manyco`).
+(`sources/manyco/marvinos-source.json`: items, locations, brands,
+fulfillments, payouts, payout statement lines → `t_<org>_manyco`).
 
 ## What it covers
 
@@ -63,22 +63,36 @@ CLI: `health` · `items list|get|send|withdraw` · `locations list|put` ·
 
 ## Data source
 
-`app-manifest.json` declares `dataSources: [{ source: "manyco", connectionProviderKey: "manyco" }]`.
-The native adapter lives in the platform repo at
-`services/data-ingestion/src/data_ingestion/native/manyco.py`; one run per
-connection (= per API key), dataset `t_<org>_manyco`:
+`app-manifest.json` declares
+`dataSources: [{ source: "manyco", connectionProviderKey: "manyco", engine: "declared" }]`
+and `sources/manyco/marvinos-source.json` is the whole sync definition: the
+platform's generic declared-source engine (no ManyCo code in the core repo)
+reads it with the connection's `apiKey` as `Authorization: Bearer`. One run
+per connection (= per API key), dataset `t_<org>_manyco`, one scheduled
+snapshot per run:
 
 | Table | Endpoint | Publication |
 |---|---|---|
-| `items` | `GET /v1/items?cursor&limit=500` | **cursor-merged** by `id`; `next_cursor` is kept between runs |
-| `locations` | `GET /v1/locations` | snapshot |
-| `brands` | `GET /v1/brands` | snapshot |
-| `fulfillments` | `GET /v1/fulfillments?status=…` × requested / shipped / cancelled | snapshot of all three statuses, merged by `id` |
-| `payouts` | `GET /v1/payouts` | snapshot |
-| `payout_statements` | `GET /v1/payouts/{id}` per payout | header + `brands[]` + `lines[]` |
+| `items` | `GET /v1/items?limit=500` walked by `cursor` / `next_cursor` until `has_more` is false | snapshot by `id` (the whole catalog every run) |
+| `locations` | `GET /v1/locations` | snapshot by `code` |
+| `brands` | `GET /v1/brands` | snapshot by `external_id` |
+| `fulfillments_requested` / `fulfillments_shipped` / `fulfillments_cancelled` | `GET /v1/fulfillments?status=…&limit=500` (one table per status) | snapshot by `id` — each status answers at most 500 rows, oldest first |
+| `payouts` | `GET /v1/payouts` | snapshot by `id` |
+| `payout_statement_lines` | `GET /v1/payouts/{id}` per payout, `lines[]` | snapshot by `item_id` (one row per statement line) |
 
-Not synced: `health`, every write. A `mk_test_` connection syncs the sandbox
-account — label it so sandbox numbers are not read as live.
+Not synced: `health`, `GET /v1/items/{id}` (per-item history; the current
+state of every item is in `items`), the statement header of
+`GET /v1/payouts/{id}` (`brands[]` totals, `your_fees`, `your_shipping` —
+the declared engine lands record arrays only; the totals are on `payouts`),
+and every write. The engine paces itself at 8 requests/s (ManyCo allows
+100 per 10 s per key), retries 429/5xx with backoff, and a `403` on
+`/fulfillments` (key without the fulfillment scope) marks those tables
+unavailable without failing the rest of the run. A `mk_test_` connection
+syncs the sandbox account — label it so sandbox numbers are not read as live.
+
+`node scripts/validate.js` checks the declaration against the same rules as
+the platform validator (`source-declaration-schema.js` in `marvin-os/marvin`);
+`node --test` pins the read contract above.
 
 ### Webhooks (informational)
 
